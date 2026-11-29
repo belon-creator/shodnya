@@ -54,19 +54,32 @@ ${BASE ? `<link rel="canonical" href="${BASE}/${file.replace(/index\.html$/, '')
 <footer><div class="wrap">© ${new Date().getFullYear()} ${esc(SITE.name)}. ${esc(SITE.tagline)}.</div></footer>${home ? '<script src="widgets.js"></script>' : ''}${scripts}</body></html>`);
 }
 
+const PER_PAGE = 15;
+function paged({ rows, base, title, desc, h1, cur, home = false }) {
+  const total = Math.max(1, Math.ceil(rows.length / PER_PAGE));
+  for (let n = 1; n <= total; n++) {
+    const file = (n === 1 ? base : `${base}page/${n}/`) + 'index.html';
+    const r = '../'.repeat(file.split('/').length - 1);
+    const href = k => (k === 1 ? r + base : `${r}${base}page/${k}/`) || './';
+    const nums = Array.from({ length: total }, (_, i) => i + 1 === n ? `<span aria-current="page">${n}</span>` : `<a href="${href(i + 1)}">${i + 1}</a>`).join('');
+    const pager = total > 1 ? `<nav class="pager" aria-label="Сторінки">${n > 1 ? `<a href="${href(n - 1)}" rel="prev">← Новіші</a>` : ''}${nums}${n < total ? `<a href="${href(n + 1)}" rel="next">Старіші →</a>` : ''}</nav>` : '';
+    const body = rows.length ? stream(rows.slice((n - 1) * PER_PAGE, n * PER_PAGE), r) : '<p class="empty">У цій рубриці поки немає матеріалів.</p>';
+    page({ title: n > 1 ? `${title} — сторінка ${n}` : title, desc, file, r, cur, home: home && n === 1, main: `<h1>${h1}</h1>${body}${pager}` });
+  }
+}
+
 fs.rmSync('dist', { recursive: true, force: true });
 fs.mkdirSync('dist');
 fs.copyFileSync('style.css', 'dist/style.css');
 fs.copyFileSync('widgets.src.js', 'dist/widgets.js');
 fs.writeFileSync('dist/favicon.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="#ffd23f"/></svg>');
 
-page({ title: `${SITE.name} — ${SITE.tagline}`, desc: SITE.tagline, file: 'index.html', cur: 'home', home: true, main: `<h1>Останні матеріали</h1>${stream(list, '')}` });
+paged({ rows: list, base: '', title: `${SITE.name} — ${SITE.tagline}`, desc: SITE.tagline, h1: 'Останні матеріали', cur: 'home', home: true });
 page({ title: `Архів — ${SITE.name}`, desc: `Усі матеріали сайту ${SITE.name} за місяцями.`, file: 'archive.html', cur: 'archive',
   main: `<div class="arch"><h1>Архів матеріалів</h1>${months.map(m => `<h2 id="${m}">${dMon(m)}</h2><ul>${list.filter(a => a.date.startsWith(m)).map(a => `<li><time datetime="${a.date}">${dShort(a.date)}</time><a href="${a.url}">${esc(a.title)}</a></li>`).join('')}</ul>`).join('')}</div>` });
 
 for (const [k, v] of Object.entries(RUBRICS)) {
-  const rows = list.filter(a => a.rubric === k);
-  page({ title: `${v} — ${SITE.name}`, desc: `${v}: усі матеріали рубрики на ${SITE.name}.`, file: `${k}/index.html`, r: '../', cur: k, main: `<h1>${v}</h1>${rows.length ? stream(rows, '../') : '<p class="empty">У цій рубриці поки немає матеріалів.</p>'}` });
+  paged({ rows: list.filter(a => a.rubric === k), base: `${k}/`, title: `${v} — ${SITE.name}`, desc: `${v}: усі матеріали рубрики на ${SITE.name}.`, h1: v, cur: k });
 }
 
 const searchIdx = [];
