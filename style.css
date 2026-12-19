@@ -68,3 +68,9 @@ pre{background:var(--card);padding:14px 16px;border-radius:8px;overflow-x:auto;f
 .pager{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
 .pager a,.pager span{flex:none}
 .pager .gap{border:0;background:none;color:inherit;padding:8px 2px}
+/* виправлення горизонтальної прокрутки: grid-колонка не має розтягуватися через пагінацію */
+main.wrap>*{min-width:0}
+.pager{max-width:100%;min-width:0}
+@media(max-width:600px){.pager{gap:5px}.pager a,.pager span{padding:6px 10px;font-size:14px}}
+.site-footer a,.site-footer .copy{overflow-wrap:anywhere}
+html,body{overflow-x:clip}
