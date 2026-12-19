@@ -13,8 +13,77 @@ const dFull = d => new Date(d).toLocaleDateString('uk-UA', { ...L, day: 'numeric
 const dMon = d => new Date(d + '-01').toLocaleDateString('uk-UA', { ...L, month: 'long', year: 'numeric' });
 const dShort = d => new Date(d).toLocaleDateString('uk-UA', { ...L, day: 'numeric', month: 'short' });
 
+// ===== Додаткові статті з папки articles/ (.md, .txt, .html, .js): потрапляють в архів, sitemap, пошук і рубрики =====
+function loadExtra(dir) {
+  if (!fs.existsSync(dir)) return [];
+  const have = new Set(ARTICLES.map(a => String(a.title).toLowerCase().trim()));
+  const out = []; let nextId = Math.max(0, ...ARTICLES.map(a => a.id)) + 1;
+  const firstRubric = Object.keys(RUBRICS)[0];
+  const iso = d => { d = String(d || '').trim(); let m = d.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return `${m[1]}-${m[2]}-${m[3]}`; m = d.match(/^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; };
+  const text = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const add = (rubric, date, title, lead, body, src) => {
+    title = String(title || '').trim();
+    if (!title) return console.warn(`УВАГА: ${src}: немає заголовка, файл пропущено`);
+    if (have.has(title.toLowerCase())) return console.log(`  ${src}: «${title}» уже є, пропущено`);
+    rubric = String(rubric || '').trim().toLowerCase();
+    if (!RUBRICS[rubric]) { console.warn(`УВАГА: ${src}: рубрика «${rubric}» невідома, використано «${firstRubric}»`); rubric = firstRubric; }
+    have.add(title.toLowerCase());
+    out.push({ id: nextId++, rubric, date: iso(date) || fs.statSync(src).mtime.toISOString().slice(0, 10), title, lead: lead || text(typeof body === 'string' ? body : '').slice(0, 200) || title, body, views: 1 });
+  };
+  for (const f of fs.readdirSync(dir).sort()) {
+    const p = path.join(dir, f), ext = path.extname(f).toLowerCase();
+    if (!['.js', '.md', '.txt', '.html', '.htm'].includes(ext)) continue;
+    const t = fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '');
+    try {
+      if (ext === '.js') {
+        let code = t.replace(/^\s*\/\/.*$/gm, '').trim().replace(/,\s*$/, '');
+        let arr = vm.runInNewContext('[' + code + ']');
+        while (arr.length === 1 && Array.isArray(arr[0]) && Array.isArray(arr[0][0])) arr = arr[0];
+        if (Array.isArray(arr[0]) && Array.isArray(arr[0][0])) arr = arr.flat();
+        arr.forEach(a => add(a[0], a[1], a[2], a[3], a[4], p));
+      } else if (ext === '.html' || ext === '.htm') {
+        const meta = n => (t.match(new RegExp(`<meta[^>]+(?:name|property)=["']${n}["'][^>]*content=["']([^"']*)["']`, 'i')) || [])[1];
+        const c = (t.match(/<!--([\s\S]*?)-->/) || [])[1] || '';
+        const ck = k => (c.match(new RegExp(k + '\\s*:\\s*([^;\\n]+)', 'i')) || [])[1];
+        const h1 = (t.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || [])[1];
+        const ti = (t.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1];
+        let body = (t.match(/<article[^>]*>([\s\S]*?)<\/article>/i) || t.match(/<body[^>]*>([\s\S]*?)<\/body>/i) || [null, t])[1];
+        body = body.replace(/<(script|style|nav|header|footer)[\s\S]*?<\/\1>/gi, '').replace(/<h1[^>]*>[\s\S]*?<\/h1>/i, '').trim();
+        const lead = meta('description') || text((body.match(/<p[^>]*>([\s\S]*?)<\/p>/i) || [])[1] || '').slice(0, 200);
+        const rub = meta('rubric') || ck('rubric') || (f.match(/^([a-z]+)[-_]/i) || [])[1];
+        const date = meta('article:published_time') || meta('date') || ck('date') || (t.match(/<time[^>]*datetime=["']([^"']+)/i) || [])[1];
+        add(rub, date, text(h1 || ti || ''), lead, body, p);
+      } else {
+        const lines = t.replace(/\r/g, '').split('\n'); const fm = {}; let i = 0;
+        const kv = l => l.match(/^(rubric|date|title|lead)\s*:\s*(.*)$/i);
+        if (lines[0].trim() === '---') { i = 1; while (i < lines.length && lines[i].trim() !== '---') { const m = kv(lines[i]); if (m) fm[m[1].toLowerCase()] = m[2].trim(); i++; } i++; }
+        else while (i < lines.length && kv(lines[i])) { const m = kv(lines[i]); fm[m[1].toLowerCase()] = m[2].trim(); i++; }
+        const body = lines.slice(i);
+        const hi = body.findIndex(l => /^#\s+/.test(l));
+        if (!fm.title && hi >= 0) fm.title = body.splice(hi, 1)[0].replace(/^#\s+/, '').trim();
+        const inl = s => esc(s).replace(/\[([^\]|]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+        let html = '', open = '';
+        const close = () => { if (open) { html += `</${open}>\n`; open = ''; } };
+        for (const raw of body) {
+          const l = raw.trim(); let m;
+          if (!l) { close(); continue; }
+          if ((m = l.match(/^(#{2,3})\s+(.*)$/))) { close(); html += `<h${m[1].length}>${inl(m[2])}</h${m[1].length}>\n`; }
+          else if ((m = l.match(/^[-*]\s+(.*)$/))) { if (open !== 'ul') { close(); html += '<ul>\n'; open = 'ul'; } html += `<li>${inl(m[1])}</li>\n`; }
+          else if ((m = l.match(/^\d+[.)]\s+(.*)$/))) { if (open !== 'ol') { close(); html += '<ol>\n'; open = 'ol'; } html += `<li>${inl(m[1])}</li>\n`; }
+          else { close(); html += `<p>${inl(l)}</p>\n`; }
+        }
+        close();
+        add(fm.rubric || (f.match(/^([a-z]+)[-_]/i) || [])[1], fm.date, fm.title || path.basename(f, ext), fm.lead, html, p);
+      }
+    } catch (e) { console.warn(`УВАГА: ${p} не вдалося прочитати: ${e.message}`); }
+  }
+  if (out.length) console.log(`Додаткових статей із папки ${dir}/: ${out.length}`);
+  return out;
+}
+const ALL = [...ARTICLES, ...loadExtra('articles')];
+
 const used = new Set();
-const list = ARTICLES.map(a => { let s = slugify(a.title) || 'article-' + a.id; if (used.has(s)) s += '-' + a.id; used.add(s); return { ...a, url: `${a.rubric}/${s}.html` }; })
+const list = ALL.map(a => { let s = slugify(a.title) || 'article-' + a.id; if (used.has(s)) s += '-' + a.id; used.add(s); return { ...a, url: `${a.rubric}/${s}.html` }; })
   .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
 const months = [...new Set(list.map(a => a.date.slice(0, 7)))];
 
@@ -37,11 +106,20 @@ const gaHead = GA ? `<script async src="https://www.googletagmanager.com/gtag/js
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${GA}');</script>` : '';
 if (GA && GTM) console.warn('УВАГА: задано і SITE.ga, і SITE.gtm. Якщо GA4 також підключено всередині GTM, перегляди рахуватимуться двічі: залиште щось одне.');
 
+const EMAIL = SITE.email || 'admin@shodnya.in.ua';
+const AUTHOR = SITE.author || `Редакція «${SITE.name}»`;
+const footer = r => `<footer class="site-footer"><div class="wrap foot">
+<div class="fcol"><b>${esc(SITE.name)}</b><p>${esc(SITE.tagline)}.</p><p>Співпраця — <a href="mailto:${EMAIL}">${EMAIL}</a></p></div>
+<div class="fcol"><b>Рубрики</b>${Object.entries(RUBRICS).map(([k, v]) => `<a href="${r}${k}/">${esc(v)}</a>`).join('')}</div>
+<div class="fcol"><b>Про сайт</b><a href="${r}about.html">Про нас</a><a href="${r}contacts.html">Контакти</a><a href="${r}editorial.html">Редакційна політика</a><a href="${r}advertising.html">Реклама та співпраця</a><a href="${r}privacy.html">Конфіденційність</a><a href="${r}archive.html">Архів</a></div>
+<div class="copy">© ${new Date().getFullYear()} ${esc(SITE.name)}. Усі права захищено. Матеріали мають інформаційний характер і не є професійною консультацією. Використання матеріалів — за згодою редакції та з посиланням на джерело.</div>
+</div></footer>`;
 function page({ title, desc, file, r = '', cur = '', main, type = 'website', ld = '', home = false, scripts = '' }) {
   const nav = [['Стрічка', r || './', 'home'], ...Object.entries(RUBRICS).map(([k, v]) => [v, `${r}${k}/`, k]), ['Архів', `${r}archive.html`, 'archive']]
     .map(([t, h, k]) => `<a href="${h}"${k === cur ? ' class="on"' : ''}>${t}</a>`).join('');
   out(file, `<!doctype html>
-<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${gtmHead}${gaHead}
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="max-image-preview:large">
+${gtmHead}${gaHead}
 <title>${esc(title)}</title><meta name="description" content="${esc(desc)}">
 ${BASE ? `<link rel="canonical" href="${BASE}/${file.replace(/index\.html$/, '')}">` : ''}
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:type" content="${type}"><meta property="og:locale" content="uk_UA">
@@ -51,7 +129,7 @@ ${BASE ? `<link rel="canonical" href="${BASE}/${file.replace(/index\.html$/, '')
 <link rel="stylesheet" href="${r}style.css">${ld}</head><body>${gtmBody}
 <header><div class="wrap"><a class="logo" href="${r || './'}">${esc(SITE.name)}<i></i></a><nav aria-label="Рубрики">${nav}</nav><form class="search" action="${r}search.html" role="search"><input name="q" type="search" placeholder="Пошук" aria-label="Пошук по сайту"></form></div></header>${home ? STRIP : ''}
 <main class="wrap"><div>${main}</div>${sidebar(r)}</main>
-<footer><div class="wrap">© ${new Date().getFullYear()} ${esc(SITE.name)}. ${esc(SITE.tagline)}.</div></footer>${home ? '<script src="widgets.js"></script>' : ''}${scripts}</body></html>`);
+${footer(r)}${home ? '<script src="widgets.js"></script>' : ''}${scripts}</body></html>`);
 }
 
 const PER_PAGE = 15;
@@ -61,7 +139,8 @@ function paged({ rows, base, title, desc, h1, cur, home = false }) {
     const file = (n === 1 ? base : `${base}page/${n}/`) + 'index.html';
     const r = '../'.repeat(file.split('/').length - 1);
     const href = k => (k === 1 ? r + base : `${r}${base}page/${k}/`) || './';
-    const nums = Array.from({ length: total }, (_, i) => i + 1 === n ? `<span aria-current="page">${n}</span>` : `<a href="${href(i + 1)}">${i + 1}</a>`).join('');
+    const pl = []; { const set = new Set([n]); for (let i = 1; i <= Math.min(10, total); i++) set.add(i); for (let i = Math.max(1, total - 4); i <= total; i++) set.add(i); let prev = 0; for (const p of [...set].sort((x, y) => x - y)) { if (p - prev > 1) pl.push(0); pl.push(p); prev = p; } }
+    const nums = pl.map(p => p === 0 ? '<span class="gap">…</span>' : p === n ? `<span aria-current="page">${n}</span>` : `<a href="${href(p)}">${p}</a>`).join('');
     const pager = total > 1 ? `<nav class="pager" aria-label="Сторінки">${n > 1 ? `<a href="${href(n - 1)}" rel="prev">← Новіші</a>` : ''}${nums}${n < total ? `<a href="${href(n + 1)}" rel="next">Старіші →</a>` : ''}</nav>` : '';
     const body = rows.length ? stream(rows.slice((n - 1) * PER_PAGE, n * PER_PAGE), r) : '<p class="empty">У цій рубриці поки немає матеріалів.</p>';
     page({ title: n > 1 ? `${title} — сторінка ${n}` : title, desc, file, r, cur, home: home && n === 1, main: `<h1>${h1}</h1>${body}${pager}` });
@@ -94,12 +173,12 @@ for (const a of list) {
   });
   searchIdx.push({ t: a.title, l: a.lead, u: a.url, k: a.rubric, n: RUBRICS[a.rubric], d: dFull(a.date),
     x: bodyL.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').toLowerCase().slice(0, 4000) });
-  const ld = `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'Article', headline: a.title, description: a.lead, datePublished: a.date, inLanguage: 'uk', mainEntityOfPage: BASE ? `${BASE}/${a.url}` : undefined, publisher: { '@type': 'Organization', name: SITE.name } }).replace(/</g, '\\u003c')}</script>`;
+  const ld = `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': a.rubric === 'news' ? 'NewsArticle' : 'Article', author: { '@type': 'Organization', name: AUTHOR, url: BASE ? `${BASE}/about.html` : 'about.html' }, publisher: { '@type': 'Organization', name: SITE.name, url: BASE || undefined, logo: BASE ? { '@type': 'ImageObject', url: `${BASE}/favicon.svg` } : undefined }, dateModified: a.date, headline: a.title, description: a.lead, datePublished: a.date, inLanguage: 'uk', mainEntityOfPage: BASE ? `${BASE}/${a.url}` : undefined, publisher: { '@type': 'Organization', name: SITE.name } }).replace(/</g, '\\u003c')}</script>`;
   page({ title: `${a.title} — ${SITE.name}`, desc: a.lead, file: a.url, r: '../', cur: a.rubric, type: 'article', ld,
     main: `<article class="full ${a.rubric}"><div class="crumbs"><a href="../">Стрічка</a> / <a href="../${a.rubric}/">${RUBRICS[a.rubric]}</a></div>
 <h1>${esc(a.title)}</h1><div class="meta"><time datetime="${a.date}">${dFull(a.date)}</time></div>
 <p class="lead">${esc(a.lead)}</p>
-${bodyL}</article>${rel.length ? `<h1 style="margin-top:40px">Читайте також</h1>${rel.map(x => item(x, '../')).join('')}` : ''}` });
+<p class="byline">Автор: <a href="../about.html" rel="author">${esc(AUTHOR)}</a> · <time datetime="${a.date}">${dFull(a.date)}</time></p>${bodyL}</article>${rel.length ? `<h1 style="margin-top:40px">Читайте також</h1>${rel.map(x => item(x, '../')).join('')}` : ''}` });
 }
 
 fs.writeFileSync('dist/search-index.js', 'window.SEARCH=' + JSON.stringify(searchIdx) + ';');
@@ -108,9 +187,21 @@ page({ title: `Пошук — ${SITE.name}`, desc: `Пошук по сайту $
   ld: '<meta name="robots" content="noindex,follow">',
   main: '<h1 id="sq">Пошук по сайту</h1><div id="results"></div>',
   scripts: '<script src="search-index.js"></script><script src="search.js"></script>' });
-const urls = ['', 'archive.html', ...Object.keys(RUBRICS).map(k => `${k}/`), ...list.map(a => a.url)];
+const wrapP = t => t.split('\n\n').map(p => p.startsWith('- ') ? `<ul>${p.split('\n').map(l => `<li>${l.slice(2)}</li>`).join('')}</ul>` : p.startsWith('## ') ? `<h2>${p.slice(3)}</h2>` : `<p>${p}</p>`).join('\n');
+const STATIC = [
+  ['about.html', 'Про нас', `## Хто ми\n\n«${esc(SITE.name)}» — інформаційний сайт: новини, фінанси, авто, технології та практичні поради для дому й сім'ї. Ми пишемо коротко, зрозуміло й по суті.\n\n## Як ми працюємо\n\nМатеріали готує редакція. Ми перевіряємо факти за відкритими джерелами, вказуємо дати публікації та виправляємо помилки, коли про них повідомляють. Порадні матеріали мають загальний характер і не замінюють консультації лікаря, юриста чи фінансового фахівця.\n\n## Співпраця\n\nСпівпраця — <a href="mailto:${EMAIL}">${EMAIL}</a>`],
+  ['contacts.html', 'Контакти', `## Зв'яжіться з нами\n\nСпівпраця — <a href="mailto:${EMAIL}">${EMAIL}</a>\n\nНа цю адресу також можна надсилати зауваження до матеріалів, повідомлення про помилки та запити правовласників. Ми відповідаємо в робочі дні.`],
+  ['editorial.html', 'Редакційна політика', `## Принципи\n\n- точність: спираємося на перевірені джерела та вказуємо дату публікації;\n- чесність: не видаємо рекламу за редакційний матеріал;\n- виправлення: помилки виправляємо та за потреби позначаємо зміни;\n- повага до авторських прав: не копіюємо чужі тексти, посилаємося на першоджерела.\n\n## Підготовка матеріалів\n\nТексти можуть готуватися із застосуванням допоміжних інструментів, зокрема автоматизованих, і проходять редакційну перевірку. Відповідальність за публікацію несе редакція.\n\n## Виправлення\n\nПро помилки пишіть на <a href="mailto:${EMAIL}">${EMAIL}</a>.`],
+  ['advertising.html', 'Реклама та співпраця', `## Реклама\n\nРекламні та партнерські матеріали маркуються. Посилання в них, за умови комерційної угоди, позначаються атрибутом rel="sponsored".\n\n## Пропозиції\n\nСпівпраця — <a href="mailto:${EMAIL}">${EMAIL}</a>`],
+  ['privacy.html', 'Політика конфіденційності', `## Які дані ми збираємо\n\nСайт може використовувати файли cookie та інструменти веб-аналітики (наприклад, Google Analytics), щоб розуміти, як відвідувачі користуються ресурсом. Ми не збираємо персональні дані, які ви не надаєте самі.\n\n## Ваші права\n\nВи можете вимкнути cookie в налаштуваннях браузера. З питань щодо даних пишіть на <a href="mailto:${EMAIL}">${EMAIL}</a>.`],
+];
+for (const [file, title, text] of STATIC) page({ title: `${title} — ${SITE.name}`, desc: `${title} — ${SITE.name}.`, file, main: `<h1>${title}</h1>${wrapP(text)}` });
+const NEWS_DAYS = Number(process.env.NEWS_DAYS || 2);
+const urls = ['', 'archive.html', ...STATIC.map(s => s[0]), ...Object.keys(RUBRICS).map(k => `${k}/`), ...list.map(a => a.url)];
 out('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => { const a = list.find(x => x.url === u); return `<url><loc>${BASE}/${u}</loc>${a ? `<lastmod>${a.date}</lastmod>` : ''}</url>`; }).join('\n')}\n</urlset>\n`);
-out('robots.txt', `User-agent: *\nAllow: /\n${BASE ? `Sitemap: ${BASE}/sitemap.xml\n` : ''}`);
+out('robots.txt', `User-agent: *\nAllow: /\n${BASE ? `Sitemap: ${BASE}/sitemap.xml\nSitemap: ${BASE}/news-sitemap.xml\n` : ''}`);
+const newsFrom = new Date(Date.now() - NEWS_DAYS * 864e5).toISOString().slice(0, 10);
+out('news-sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n${list.filter(a => a.rubric === 'news' && a.date >= newsFrom).map(a => `<url><loc>${BASE}/${a.url}</loc><news:news><news:publication><news:name>${esc(SITE.name)}</news:name><news:language>uk</news:language></news:publication><news:publication_date>${a.date}</news:publication_date><news:title>${esc(a.title)}</news:title></news:news></url>`).join('\n')}\n</urlset>\n`);
 out('.htaccess', `RewriteEngine On
 RewriteCond %{THE_REQUEST} \\s/(.*/)?index\\.html[\\s?] [NC]
 RewriteRule ^(.*/)?index\\.html$ /$1 [R=301,L]

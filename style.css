@@ -57,3 +57,14 @@ pre{background:var(--card);padding:14px 16px;border-radius:8px;overflow-x:auto;f
 .pager a,.pager span{padding:8px 14px;border:2px solid var(--ink);border-radius:99px;font-weight:700;line-height:1}
 .pager a:hover{background:var(--ink);color:var(--bg);text-decoration:none}
 .pager span{background:var(--ink);color:var(--bg)}
+
+.site-footer{margin-top:48px;border-top:2px solid var(--ink);padding:28px 0;font-size:14px}
+.site-footer .foot{display:grid;grid-template-columns:2fr 1fr 1.3fr;gap:24px}
+.site-footer .fcol b{display:block;margin-bottom:8px;text-transform:uppercase;font-size:12px;letter-spacing:.05em}
+.site-footer .fcol a{display:block;margin:4px 0}
+.site-footer .copy{grid-column:1/-1;border-top:1px solid var(--ink);padding-top:14px;opacity:.75}
+@media(max-width:700px){.site-footer .foot{grid-template-columns:1fr}}
+.byline{opacity:.75;font-size:14px;margin:0 0 16px}
+.pager{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+.pager a,.pager span{flex:none}
+.pager .gap{border:0;background:none;color:inherit;padding:8px 2px}
