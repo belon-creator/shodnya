@@ -80,7 +80,10 @@ function loadExtra(dir) {
   if (out.length) console.log(`Додаткових статей із папки ${dir}/: ${out.length}`);
   return out;
 }
-const ALL = [...ARTICLES, ...loadExtra('articles')];
+const TODAY = new Date().toISOString().slice(0, 10);
+const ALL_RAW = [...ARTICLES, ...loadExtra('articles')];
+const ALL = ALL_RAW.filter(a => a.date <= TODAY);
+if (ALL.length < ALL_RAW.length) console.log(`Відкладено до дати публікації: ${ALL_RAW.length - ALL.length}`);
 
 const used = new Set();
 const list = ALL.map(a => { let s = slugify(a.title) || 'article-' + a.id; if (used.has(s)) s += '-' + a.id; used.add(s); return { ...a, url: `${a.rubric}/${s}.html` }; })
@@ -114,13 +117,17 @@ const footer = r => `<footer class="site-footer"><div class="wrap foot">
 <div class="fcol"><b>Про сайт</b><a href="${r}about.html">Про нас</a><a href="${r}contacts.html">Контакти</a><a href="${r}editorial.html">Редакційна політика</a><a href="${r}advertising.html">Реклама та співпраця</a><a href="${r}privacy.html">Конфіденційність</a><a href="${r}archive.html">Архів</a></div>
 <div class="copy">© ${new Date().getFullYear()} ${esc(SITE.name)}. Усі права захищено. Матеріали мають інформаційний характер і не є професійною консультацією. Використання матеріалів — за згодою редакції та з посиланням на джерело.</div>
 </div></footer>`;
+const seoTitle = t => { t = String(t); if (t.length <= 60) return t; t = t.replace(new RegExp(`\\s[—-]\\s${SITE.name}$`), ''); if (t.length <= 60) return t; const cut = t.slice(0, 58); return cut.slice(0, cut.lastIndexOf(' ') > 30 ? cut.lastIndexOf(' ') : 58).replace(/[\s,:;—-]+$/, '') + '…'; };
+const clampDesc = d => { d = String(d).replace(/\s+/g, ' ').trim(); if (d.length <= 160) return d; const cut = d.slice(0, 157); return cut.slice(0, cut.lastIndexOf(' ')).replace(/[\s,:;—-]+$/, '') + '…'; };
 function page({ title, desc, file, r = '', cur = '', main, type = 'website', ld = '', home = false, scripts = '' }) {
   const nav = [['Стрічка', r || './', 'home'], ...Object.entries(RUBRICS).map(([k, v]) => [v, `${r}${k}/`, k]), ['Архів', `${r}archive.html`, 'archive']]
     .map(([t, h, k]) => `<a href="${h}"${k === cur ? ' class="on"' : ''}>${t}</a>`).join('');
   out(file, `<!doctype html>
 <html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="max-image-preview:large">
 ${gtmHead}${gaHead}
-<title>${esc(title)}</title><meta name="description" content="${esc(desc)}">
+<title>${esc(seoTitle(title))}</title><meta name="description" content="${esc(clampDesc(desc))}">
+<meta property="og:type" content="${type === 'article' ? 'article' : 'website'}"><meta property="og:title" content="${esc(seoTitle(title))}"><meta property="og:description" content="${esc(clampDesc(desc))}"><meta property="og:site_name" content="${esc(SITE.name)}"><meta property="og:locale" content="uk_UA">${BASE ? `<meta property="og:url" content="${BASE}/${file.replace(/index\.html$/, '')}">` : ''}<meta name="twitter:card" content="summary">
+${ld.includes('ld+json') ? '' : `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebPage', name: seoTitle(title), description: clampDesc(desc), inLanguage: 'uk', url: BASE ? `${BASE}/${file.replace(/index\.html$/, '')}` : undefined, isPartOf: { '@type': 'WebSite', name: SITE.name, url: BASE || undefined } })}</script>`}
 ${BASE ? `<link rel="canonical" href="${BASE}/${file.replace(/index\.html$/, '')}">` : ''}
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:type" content="${type}"><meta property="og:locale" content="uk_UA">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -143,7 +150,7 @@ function paged({ rows, base, title, desc, h1, cur, home = false }) {
     const nums = pl.map(p => p === 0 ? '<span class="gap">…</span>' : p === n ? `<span aria-current="page">${n}</span>` : `<a href="${href(p)}">${p}</a>`).join('');
     const pager = total > 1 ? `<nav class="pager" aria-label="Сторінки">${n > 1 ? `<a href="${href(n - 1)}" rel="prev">← Новіші</a>` : ''}${nums}${n < total ? `<a href="${href(n + 1)}" rel="next">Старіші →</a>` : ''}</nav>` : '';
     const body = rows.length ? stream(rows.slice((n - 1) * PER_PAGE, n * PER_PAGE), r) : '<p class="empty">У цій рубриці поки немає матеріалів.</p>';
-    page({ title: n > 1 ? `${title} — сторінка ${n}` : title, desc, file, r, cur, home: home && n === 1, main: `<h1>${h1}</h1>${body}${pager}` });
+    page({ title: n > 1 ? `${title} — сторінка ${n}` : title, desc: n > 1 ? `${desc} Сторінка ${n} з ${total}.` : desc, file, r, cur, home: home && n === 1, main: `<h1>${h1}</h1>${body}${pager}` });
   }
 }
 
@@ -178,7 +185,7 @@ for (const a of list) {
     main: `<article class="full ${a.rubric}"><div class="crumbs"><a href="../">Стрічка</a> / <a href="../${a.rubric}/">${RUBRICS[a.rubric]}</a></div>
 <h1>${esc(a.title)}</h1><div class="meta"><time datetime="${a.date}">${dFull(a.date)}</time></div>
 <p class="lead">${esc(a.lead)}</p>
-<p class="byline">Автор: <a href="../about.html" rel="author">${esc(AUTHOR)}</a> · <time datetime="${a.date}">${dFull(a.date)}</time></p>${bodyL}</article>${rel.length ? `<h1 style="margin-top:40px">Читайте також</h1>${rel.map(x => item(x, '../')).join('')}` : ''}` });
+<p class="byline">Автор: <a href="../about.html" rel="author">${esc(AUTHOR)}</a> · <time datetime="${a.date}">${dFull(a.date)}</time></p>${bodyL}</article>${rel.length ? `<h2 style="margin-top:40px">Читайте також</h2>${rel.map(x => item(x, '../')).join('')}` : ''}` });
 }
 
 fs.writeFileSync('dist/search-index.js', 'window.SEARCH=' + JSON.stringify(searchIdx) + ';');
@@ -202,9 +209,10 @@ out('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http:
 out('robots.txt', `User-agent: *\nAllow: /\n${BASE ? `Sitemap: ${BASE}/sitemap.xml\nSitemap: ${BASE}/news-sitemap.xml\n` : ''}`);
 const newsFrom = new Date(Date.now() - NEWS_DAYS * 864e5).toISOString().slice(0, 10);
 out('news-sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n${list.filter(a => a.rubric === 'news' && a.date >= newsFrom).map(a => `<url><loc>${BASE}/${a.url}</loc><news:news><news:publication><news:name>${esc(SITE.name)}</news:name><news:language>uk</news:language></news:publication><news:publication_date>${a.date}</news:publication_date><news:title>${esc(a.title)}</news:title></news:news></url>`).join('\n')}\n</urlset>\n`);
+const REDIR = fs.existsSync('redirects.txt') ? fs.readFileSync('redirects.txt', 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).map(l => { const [o, n] = l.split(/\s+/); const p = u => u.replace(/^https?:\/\/[^/]+/, '').replace(/^\//, ''); return `RewriteRule ^${p(o).replace(/[.]/g, '\\.')}$ /${p(n)} [R=301,L]\n`; }).join('') : '';
 out('.htaccess', `RewriteEngine On
 RewriteCond %{THE_REQUEST} \\s/(.*/)?index\\.html[\\s?] [NC]
 RewriteRule ^(.*/)?index\\.html$ /$1 [R=301,L]
-`);
+${REDIR}`);
 console.log(`Готово: ${list.length} статей у папці dist/`);
 if (!BASE || BASE.includes('your-domain')) console.warn('УВАГА: вкажіть справжню адресу сайту в SITE.url у data.js і запустіть build.js ще раз.');
